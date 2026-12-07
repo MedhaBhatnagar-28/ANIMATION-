@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Information Gain and Entropy - Step by Step</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --ink:#1b2440; --blue:#1f3a93; --yes:#27ae60; --no:#c0392b; --muted:#6b7490; --bg:#f6f8fc; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin:0; background:var(--bg); color:var(--ink); }
+  header { background:var(--blue); color:#fff; padding:14px 24px; }
+  header h1 { margin:0; font-size:20px; } header p { margin:4px 0 0; font-size:13px; opacity:.85; }
+  main { display:grid; grid-template-columns: 330px 1fr; gap:16px; padding:16px 24px; max-width:1200px; margin:auto; }
+  .card { background:#fff; border-radius:10px; padding:14px 16px; box-shadow:0 1px 4px rgba(20,30,70,.12); }
+  h2 { font-size:15px; margin:0 0 8px; color:var(--blue); }
+  table { border-collapse:collapse; width:100%; font-size:12px; }
+  th, td { padding:3px 5px; text-align:left; border-bottom:1px solid #e6e9f2; }
+  tr.yes td:last-child { color:var(--yes); font-weight:600; } tr.no td:last-child { color:var(--no); font-weight:600; }
+  td.attrcol { background:#fff3c4; font-weight:600; }
+  tr.dim { opacity:.25; }
+  tr.group-0 { background:#eaf1ff; } tr.group-1 { background:#fff0ea; } tr.group-2 { background:#eafaf0; }
+  .controls { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
+  button { background:var(--blue); color:#fff; border:0; border-radius:6px; padding:7px 14px; cursor:pointer; font-size:13px; }
+  button.secondary { background:#e3e8f6; color:var(--blue); } button:disabled { opacity:.4; cursor:default; }
+  select, input[type=range] { font-size:13px; }
+  .step-title { font-weight:700; font-size:16px; margin:2px 0 4px; }
+  .explain { font-size:14px; line-height:1.5; min-height:60px; }
+  .formula { font-family: "Cambria Math", Georgia, serif; background:#f1f4fb; border-left:4px solid var(--blue); padding:8px 12px; margin:8px 0; font-size:14px; }
+  .stackbar { display:flex; height:22px; border-radius:4px; overflow:hidden; margin:3px 0 8px; }
+  .stackbar div { color:#fff; font-size:11px; display:flex; align-items:center; justify-content:center; }
+  .groups { display:flex; gap:10px; flex-wrap:wrap; }
+  .group { flex:1; min-width:150px; border:1px solid #d7dcec; border-radius:8px; padding:8px; }
+  .group b { font-size:13px; } .group small { color:var(--muted); display:block; }
+  .gainrow { display:flex; align-items:center; gap:8px; margin:4px 0; font-size:13px; }
+  .gainrow .lab { width:90px; } .gainrow .bar { height:16px; background:#9fb1d8; border-radius:3px; transition:width .5s; }
+  .gainrow.best .bar { background:var(--blue); } .gainrow .val { width:50px; font-variant-numeric:tabular-nums; }
+  .sandbox label { font-size:13px; display:block; margin-top:6px; }
+  .sandbox svg { width:100%; height:150px; }
+  .tag { font-size:11px; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Information Gain &amp; Entropy as an Attribute Selection Measure</h1>
+  <p>Step through the ID3 root-split computation on the 14-example Play-Tennis data. Change the attribute or the dataset counts and watch the numbers update.</p>
+</header>
+<main>
+  <section class="card">
+    <h2>Dataset S (14 examples)</h2>
+    <table id="data"></table>
+    <p class="tag">Highlighted column = attribute currently being evaluated. Colours show the partition.</p>
+  </section>
+
+  <section style="display:flex; flex-direction:column; gap:16px;">
+    <div class="card">
+      <div class="controls">
+        <label>Attribute:
+          <select id="attr"></select>
+        </label>
+        <button id="prev" class="secondary">&#9664; Back</button>
+        <button id="next">Next step &#9654;</button>
+        <button id="play" class="secondary">&#9654; Auto-play</button>
+        <button id="reset" class="secondary">Reset</button>
+        <span class="tag" id="stepcount"></span>
+      </div>
+      <div class="step-title" id="title"></div>
+      <div class="explain" id="explain"></div>
+      <div class="formula" id="formula"></div>
+      <div id="visual"></div>
+    </div>
+
+    <div class="card">
+      <h2>Information gain of every attribute</h2>
+      <div id="gains"></div>
+      <p class="tag">The attribute with the largest gain becomes the root of the decision tree.</p>
+    </div>
+
+    <div class="card sandbox">
+      <h2>Sandbox: entropy of a two-class node</h2>
+      <label>Positive examples (Yes): <b id="pv"></b> <input id="pos" type="range" min="0" max="20" value="9"></label>
+      <label>Negative examples (No): <b id="nv"></b> <input id="neg" type="range" min="0" max="20" value="5"></label>
+      <svg id="curve" viewBox="0 0 400 150"></svg>
+      <div id="sandout" class="explain"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+// ---------------- data ----------------
+const ATTRS = ["Outlook","Temperature","Humidity","Wind"];
+const DATA = [
+ ["Sunny","Hot","High","Weak","No"],["Sunny","Hot","High","Strong","No"],["Overcast","Hot","High","Weak","Yes"],
+ ["Rain","Mild","High","Weak","Yes"],["Rain","Cool","Normal","Weak","Yes"],["Rain","Cool","Normal","Strong","No"],
+ ["Overcast","Cool","Normal","Strong","Yes"],["Sunny","Mild","High","Weak","No"],["Sunny","Cool","Normal","Weak","Yes"],
+ ["Rain","Mild","Normal","Weak","Yes"],["Sunny","Mild","Normal","Strong","Yes"],["Overcast","Mild","High","Strong","Yes"],
+ ["Overcast","Hot","Normal","Weak","Yes"],["Rain","Mild","High","Strong","No"]];
+
+// ---------------- maths ----------------
+const log2 = x => Math.log(x)/Math.LN2;
+const H = (p, n) => { const t = p+n; if (!t) return 0; let h = 0;
+  for (const c of [p,n]) if (c) h -= (c/t)*log2(c/t); return h; };
+const f = (x, d=3) => x.toFixed(d);
+function split(a) {
+  const vals = [...new Set(DATA.map(r => r[a]))].sort();
+  return vals.map(v => { const rows = DATA.filter(r => r[a]===v);
+    const p = rows.filter(r => r[4]==="Yes").length; return {v, n:rows.length, p, q:rows.length-p, h:H(p, rows.length-p)}; });
+}
+const P = DATA.filter(r=>r[4]==="Yes").length, N = DATA.length-P, HS = H(P,N);
+const gain = a => HS - split(a).reduce((s,g)=> s + g.n/DATA.length*g.h, 0);
+
+// ---------------- UI state ----------------
+let a = 0, step = 0, timer = null;
+const $ = id => document.getElementById(id);
+ATTRS.forEach((n,i)=> $("attr").add(new Option(n, i)));
+
+function bar(p, q) { const t=p+q;
+  return `<div class="stackbar"><div style="width:${100*p/t}%;background:var(--yes)">${p?`Yes ${p}`:""}</div>
+  <div style="width:${100*q/t}%;background:var(--no)">${q?`No ${q}`:""}</div></div>`; }
+
+const STEPS = [
+ () => ({ title:"Step 1: Look at the whole dataset",
+   text:`Before any split we have ${P} Yes and ${N} No out of ${DATA.length} examples. A mixed node is uncertain; a pure node has no uncertainty.`,
+   formula:`S = ${DATA.length} examples: ${P} Yes, ${N} No`, visual: bar(P,N), hl:false, groups:false }),
+ () => ({ title:"Step 2: Entropy of the whole set, H(S)",
+   text:`Entropy measures impurity in bits. With proportions ${P}/${DATA.length} and ${N}/${DATA.length} the set is quite mixed, so H(S) is close to 1.`,
+   formula:`H(S) = -(${P}/${DATA.length})log<sub>2</sub>(${P}/${DATA.length}) - (${N}/${DATA.length})log<sub>2</sub>(${N}/${DATA.length}) = <b>${f(HS,4)}</b> bits`,
+   visual: bar(P,N), hl:false, groups:false }),
+ () => { const s=split(a); return { title:`Step 3: Split on ${ATTRS[a]} into ${s.length} groups`,
+   text:`Each value of ${ATTRS[a]} defines a subset. Count the Yes and No examples inside every subset.`,
+   formula:s.map(g=>`${g.v}: ${g.n} examples (${g.p} Yes, ${g.q} No)`).join("<br>"),
+   visual:`<div class="groups">${s.map((g,i)=>`<div class="group"><b>${g.v}</b><small>${g.n} examples</small>${bar(g.p,g.q)}</div>`).join("")}</div>`,
+   hl:true, groups:true }; },
+ () => { const s=split(a); return { title:`Step 4: Entropy of each subset`,
+   text:`Compute H for every group. A pure group (all Yes or all No) has entropy 0; a 50/50 group has entropy 1.`,
+   formula:s.map(g=>`H(${g.v}) = ${f(g.h,4)}`).join("<br>"),
+   visual:`<div class="groups">${s.map(g=>`<div class="group"><b>${g.v}</b><small>H = ${f(g.h,4)}</small>${bar(g.p,g.q)}</div>`).join("")}</div>`,
+   hl:true, groups:true }; },
+ () => { const s=split(a); const rem=s.reduce((t,g)=>t+g.n/DATA.length*g.h,0);
+   return { title:"Step 5: Weighted average entropy after the split",
+   text:`Larger groups should count more. Weight each subset's entropy by its share of the data; this is the expected entropy that remains.`,
+   formula:`Remainder = ${s.map(g=>`(${g.n}/${DATA.length})(${f(g.h,3)})`).join(" + ")} = <b>${f(rem,4)}</b>`,
+   visual:`<div class="groups">${s.map(g=>`<div class="group"><b>${g.v}</b><small>weight ${g.n}/${DATA.length} &times; ${f(g.h,3)} = ${f(g.n/DATA.length*g.h,4)}</small></div>`).join("")}</div>`,
+   hl:true, groups:true }; },
+ () => { const s=split(a); const rem=s.reduce((t,g)=>t+g.n/DATA.length*g.h,0);
+   return { title:`Step 6: Information Gain of ${ATTRS[a]}`,
+   text:`Gain is the drop in entropy: how many bits of uncertainty the split removes. Repeat for every attribute and pick the largest.`,
+   formula:`Gain(S, ${ATTRS[a]}) = H(S) - Remainder = ${f(HS,4)} - ${f(rem,4)} = <b>${f(HS-rem,4)}</b> bits`,
+   visual:bar(P,N), hl:true, groups:true, showGain:true }; },
+];
+
+function render() {
+  const s = STEPS[step]();
+  $("title").textContent = s.title; $("explain").textContent = s.text;
+  $("formula").innerHTML = s.formula; $("visual").innerHTML = s.visual;
+  $("stepcount").textContent = `${step+1} / ${STEPS.length}`;
+  $("prev").disabled = step===0; $("next").disabled = step===STEPS.length-1;
+  // data table
+  const groups = s.groups ? split(a).map(g=>g.v) : [];
+  $("data").innerHTML = "<tr><th>#</th>"+ATTRS.map((n,i)=>`<th>${n}</th>`).join("")+"<th>Play</th></tr>" +
+    DATA.map((r,i)=>`<tr class="${r[4]==="Yes"?"yes":"no"} ${s.groups?"group-"+groups.indexOf(r[a]):""}"><td>${i+1}</td>`+
+      r.slice(0,4).map((c,j)=>`<td class="${s.hl&&j===a?"attrcol":""}">${c}</td>`).join("")+`<td>${r[4]}</td></tr>`).join("");
+  renderGains(s.showGain);
+}
+function renderGains(show) {
+  const g = ATTRS.map((n,i)=>({n,i,v:gain(i)})); const best = Math.max(...g.map(x=>x.v));
+  $("gains").innerHTML = g.sort((x,y)=>y.v-x.v).map(x=>`<div class="gainrow ${x.v===best?"best":""}">
+    <span class="lab">${x.n}</span><div class="bar" style="width:${(x.v/0.3)*300}px"></div><span class="val">${f(x.v,4)}</span>
+    ${x.v===best?'<span class="tag">&larr; best (root)</span>':''}</div>`).join("");
+}
+
+// ---------------- sandbox ----------------
+function sandbox() {
+  const p=+$("pos").value, q=+$("neg").value; $("pv").textContent=p; $("nv").textContent=q;
+  const t=p+q, h=H(p,q);
+  let svg = `<line x1="30" y1="130" x2="380" y2="130" stroke="#999"/><line x1="30" y1="10" x2="30" y2="130" stroke="#999"/>`;
+  let pts=""; for (let i=0;i<=100;i++){ const x=i/100, y=H(x,1-x); pts+=`${30+x*350},${130-y*115} `; }
+  svg += `<polyline fill="none" stroke="#1f3a93" stroke-width="2.5" points="${pts}"/>`;
+  if (t) { const x=p/t; svg += `<circle cx="${30+x*350}" cy="${130-h*115}" r="6" fill="#c0392b"/>`; }
+  svg += `<text x="205" y="146" font-size="10" text-anchor="middle">proportion of Yes</text><text x="4" y="20" font-size="10">H</text>`;
+  $("curve").innerHTML = svg;
+  $("sandout").textContent = t ? `Proportion of Yes = ${p}/${t} = ${f(p/t,3)}  ->  Entropy = ${f(h,4)} bits`+
+      (h===0?"  (pure node: no uncertainty)":h>0.999?"  (perfectly mixed: maximum uncertainty)":"") : "Add some examples.";
+}
+
+// ---------------- events ----------------
+$("attr").onchange = e => { a = +e.target.value; if (step<2) step=2; render(); };
+$("next").onclick = () => { if (step<STEPS.length-1) { step++; render(); } };
+$("prev").onclick = () => { if (step>0) { step--; render(); } };
+$("reset").onclick = () => { stop(); step=0; render(); };
+function stop(){ clearInterval(timer); timer=null; $("play").textContent="▶ Auto-play"; }
+$("play").onclick = () => { if (timer) return stop(); $("play").textContent="⏸ Pause";
+  timer = setInterval(()=>{ if (step<STEPS.length-1) { step++; render(); } else stop(); }, 2200); };
+$("pos").oninput = sandbox; $("neg").oninput = sandbox;
+render(); sandbox();
+</script>
+</body>
+</html>
